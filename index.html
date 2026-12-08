@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ระบบยืม-คืนหนังสือ</title>
+<style>
+  body{font-family:system-ui,"Sarabun",sans-serif;margin:0;padding:26vh 12px 20px;color:#222;
+       background:linear-gradient(rgba(8,20,40,.25),rgba(8,20,40,.45)),url("bg.jpg") left top/cover fixed no-repeat #0f2a47}
+  h1{position:absolute;left:-9999px} /* ชื่อระบบอยู่ในรูปพื้นหลังแล้ว */
+  .card{background:rgba(255,255,255,.94);border-radius:10px;padding:16px;margin:0 auto 16px;max-width:900px;box-shadow:0 2px 8px #0004;text-align:center}
+  input{padding:8px;margin:4px 0;width:100%;text-align:center;box-sizing:border-box;border:1px solid #bbb;border-radius:6px}
+  button{padding:8px 14px;border:0;border-radius:6px;background:#2f6fed;color:#fff;cursor:pointer;margin:4px 4px 0 0}
+  button.gray{background:#666} button.green{background:#1e9e5a}
+  table{width:100%;border-collapse:collapse;font-size:.9rem}
+  th,td{border-bottom:1px solid #ddd;padding:6px;text-align:center}
+  .wrap{overflow-x:auto}
+  .out{color:#c0392b} .in{color:#1e9e5a}
+</style>
+</head>
+<body>
+<h1>📚 ระบบยืม-คืนหนังสือ</h1>
+
+<div class="card">
+  <h3>ยืมหนังสือ</h3>
+  <input id="name" placeholder="ชื่อนักเรียน">
+  <input id="sid" placeholder="รหัสนักเรียน (ตัวเลข 11 หลัก)" maxlength="11" inputmode="numeric" oninput="this.value=this.value.replace(/\D/g,'')">
+  <input id="bid" placeholder="รหัสหนังสือที่ยืม">
+  <button onclick="borrow()">ยืม (บันทึกวันเวลาอัตโนมัติ)</button>
+</div>
+
+<div class="card">
+  <h3>ข้อมูลทั้งหมด</h3>
+  <div>
+    <button class="green" onclick="exportCSV()">⬇ ส่งออก CSV</button>
+    <button class="gray" onclick="document.getElementById('file').click()">⬆ นำเข้า CSV</button>
+    <input type="file" id="file" accept=".csv" hidden onchange="importCSV(event)">
+  </div>
+  <div class="wrap">
+    <table>
+      <thead><tr><th>ชื่อ</th><th>รหัสนักเรียน</th><th>รหัสหนังสือ</th><th>วันเวลายืม</th><th>วันเวลาคืน</th><th></th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+// ถ้าต้องการบันทึกขึ้น Google Drive/Sheets ให้ใส่ URL ของ Google Apps Script (Web app) ตรงนี้
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyVOYqrmRaXt3dQJsWoXS1Z7FogrU_bZUQS0elLzPk74-k1CC7Qc2bUjPWVWqFQjuy8rw/exec";
+
+const KEY = "book_lending_records";
+let records = JSON.parse(localStorage.getItem(KEY) || "[]");
+
+const now = () => new Date().toLocaleString("sv-SE").replace("T"," "); // 2026-12-08 14:30:00
+const save = () => localStorage.setItem(KEY, JSON.stringify(records));
+
+function sync(rec){
+  if(!SCRIPT_URL) return;
+  fetch(SCRIPT_URL,{method:"POST",mode:"no-cors",
+    headers:{"Content-Type":"text/plain"},body:JSON.stringify(rec)}).catch(()=>{});
+}
+
+function borrow(){
+  const name = v("name"), sid = v("sid"), bid = v("bid");
+  if(!name||!sid||!bid) return alert("กรอกข้อมูลให้ครบ");
+  if(!/^\d{11}$/.test(sid)) return alert("รหัสนักเรียนต้องเป็นตัวเลข 11 หลัก");
+  const rec = {name, sid, bid, borrowAt: now(), returnAt: ""};
+  records.push(rec); save(); sync({action:"borrow",...rec}); render();
+  ["name","sid","bid"].forEach(i=>document.getElementById(i).value="");
+}
+
+function giveBack(i){
+  records[i].returnAt = now(); save();
+  sync({action:"return",...records[i]}); render();
+}
+
+function v(id){ return document.getElementById(id).value.trim(); }
+
+function render(){
+  document.getElementById("rows").innerHTML = records.map((r,i)=>({r,i}))
+    .reverse().map(({r,i})=>`<tr>
+      <td>${esc(r.name)}</td><td>${esc(r.sid)}</td><td>${esc(r.bid)}</td>
+      <td>${r.borrowAt}</td>
+      <td>${r.returnAt ? `<span class="in">${r.returnAt}</span>` : `<span class="out">ยังไม่คืน</span>`}</td>
+      <td>${r.returnAt ? "" : `<button onclick="giveBack(${i})">คืน</button>`}</td></tr>`).join("");
+}
+const esc = s => String(s).replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+function exportCSV(){
+  const head = ["ชื่อ","รหัสนักเรียน","รหัสหนังสือ","วันเวลายืม","วันเวลาคืน"];
+  const cell = s => `"${String(s).replace(/"/g,'""')}"`;
+  const lines = [head.map(cell).join(",")]
+    .concat(records.map(r=>[r.name,r.sid,r.bid,r.borrowAt,r.returnAt].map(cell).join(",")));
+  const blob = new Blob(["\uFEFF"+lines.join("\n")],{type:"text/csv;charset=utf-8"}); // BOM ให้ Excel อ่านไทยได้
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = "book_lending.csv"; a.click();
+}
+
+function parseCSV(text){
+  const rows=[]; let row=[], cur="", q=false;
+  text = text.replace(/^\uFEFF/,"");
+  for(let i=0;i<text.length;i++){
+    const c=text[i];
+    if(q){ if(c=='"'){ if(text[i+1]=='"'){cur+='"';i++;} else q=false; } else cur+=c; }
+    else if(c=='"') q=true;
+    else if(c==",") {row.push(cur);cur="";}
+    else if(c=="\n"||c=="\r"){ if(c=="\r"&&text[i+1]=="\n")i++; row.push(cur);cur=""; rows.push(row); row=[]; }
+    else cur+=c;
+  }
+  if(cur||row.length){row.push(cur);rows.push(row);}
+  return rows.filter(r=>r.some(x=>x!==""));
+}
+
+function importCSV(e){
+  const f = e.target.files[0]; if(!f) return;
+  const rd = new FileReader();
+  rd.onload = () => {
+    const rows = parseCSV(rd.result).slice(1);
+    records = rows.map(r=>({name:r[0]||"",sid:r[1]||"",bid:r[2]||"",borrowAt:r[3]||"",returnAt:r[4]||""}));
+    save(); render(); e.target.value="";
+  };
+  rd.readAsText(f,"utf-8");
+}
+
+render();
+</script>
+</body>
+</html>
